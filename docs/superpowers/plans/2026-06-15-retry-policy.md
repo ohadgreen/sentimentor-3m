@@ -27,6 +27,7 @@
 | MODIFY | `aiWorker/src/main/java/com/acme/services/SentimentAnalysisService.java` | Exception classification + error responses |
 | CREATE | `aiWorker/src/test/java/com/acme/services/SentimentAnalysisServiceTest.java` | Unit tests for error classification |
 | CREATE | `myAppHandler/src/test/java/com/acme/services/SentimentHandlingServiceTest.java` | Unit tests for retry/drop/stop logic |
+| MODIFY | `frontend/src/components/videoStats/SentimentAnalysis.js` | Stop polling and show error on FAILED status |
 
 ---
 
@@ -1338,7 +1339,77 @@ git commit -m "test(myAppHandler): add unit tests for SentimentHandlingService r
 
 ---
 
-## Task 9: Full build verification
+## Task 9: `frontend` — Handle FAILED analysis status
+
+**Files:**
+- Modify: `frontend/src/components/videoStats/SentimentAnalysis.js`
+
+- [ ] **Step 1: Stop polling on FAILED and render an error slot**
+
+In `SentimentAnalysis.js`, make two changes:
+
+**Change 1** — in `startPolling` (line ~161), extend the condition that stops polling:
+
+```js
+// before
+if (summaryData.analysisStatus === "COMPLETED") {
+
+// after
+if (summaryData.analysisStatus === "COMPLETED" || summaryData.analysisStatus === "FAILED") {
+```
+
+**Change 2** — in the render block for each analysis slot (inside `analyses.map`), add a FAILED branch after the `isAnalyzing` check:
+
+```jsx
+{analysis.isAnalyzing ? (
+    <div className="sentiment-analyzing-indicator">
+        Analyzing <strong>"{analysis.word}"</strong>…
+    </div>
+) : analysis.sentimentSummary?.analysisStatus === "FAILED" ? (
+    <div className="sentiment-analyzing-indicator" style={{ color: '#f44336' }}>
+        Analysis failed for <strong>"{analysis.sentimentSummary.analysisObject || analysis.word}"</strong>.
+        Please try again.
+    </div>
+) : analysis.sentimentSummary ? (
+    // ... existing summary/chart block unchanged
+```
+
+- [ ] **Step 2: Also update `isAnyAnalyzing` so the "Add more" button re-enables after a failure**
+
+The current check (line ~259) treats any non-COMPLETED status as "still analyzing":
+
+```js
+// before
+(a.sentimentSummary && a.sentimentSummary.analysisStatus !== "COMPLETED")
+
+// after
+(a.sentimentSummary &&
+    a.sentimentSummary.analysisStatus !== "COMPLETED" &&
+    a.sentimentSummary.analysisStatus !== "FAILED")
+```
+
+- [ ] **Step 3: Verify in the browser**
+
+Start the dev server:
+```
+cd frontend && npm run dev
+```
+
+Trigger a sentiment analysis request. To test the FAILED path without a real failure, temporarily mock the polling response in browser devtools Network tab — override the `sentimentOngoingAnalysis` response to return `{"analysisStatus":"FAILED","analysisObject":"test"}` and confirm:
+- The progress bar disappears
+- The red "Analysis failed" message appears
+- The "AI sentiment analysis" button re-enables
+
+- [ ] **Step 4: Commit**
+
+```
+git add frontend/src/components/videoStats/SentimentAnalysis.js
+git commit -m "fix(frontend): stop polling and show error message on FAILED analysis status"
+```
+
+---
+
+## Task 10: Full build verification
 
 - [ ] **Step 1: Build the whole project**
 
