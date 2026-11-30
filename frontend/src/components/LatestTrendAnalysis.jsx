@@ -30,7 +30,7 @@ const PIE_OPTIONS = {
   maintainAspectRatio: false,
   plugins: {
     legend: {
-      position: "bottom",
+      position: "right",
       labels: { font: { size: 10 }, boxWidth: 10, padding: 6 },
     },
     tooltip: {
@@ -45,10 +45,8 @@ const buildLineOptions = (item) => ({
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
-    legend: {
-      position: "top",
-      labels: { font: { size: 10 }, boxWidth: 10, padding: 6 },
-    },
+    // Colors match the pie legend directly above, so a second legend only steals height.
+    legend: { display: false },
     title: {
       display: true,
       text: "Sentiment by day",
@@ -94,12 +92,15 @@ const TrendCard = ({ item, onClick }) => {
     ],
   };
 
+  // A day with nothing analyzed has no data — plot a gap instead of a misleading 0.
+  const valueOrGap = (d, key) => (d.totalCommentsAnalyzed > 0 ? d[key] : null);
+
   const lineData = {
     labels: item.dailyResults.map((d) => d.date),
     datasets: [
       {
         label: "Positive",
-        data: item.dailyResults.map((d) => d.positiveComments),
+        data: item.dailyResults.map((d) => valueOrGap(d, "positiveComments")),
         borderColor: "#4caf50",
         backgroundColor: "rgba(76, 175, 80, 0.1)",
         tension: 0.35,
@@ -108,7 +109,7 @@ const TrendCard = ({ item, onClick }) => {
       },
       {
         label: "Negative",
-        data: item.dailyResults.map((d) => d.negativeComments),
+        data: item.dailyResults.map((d) => valueOrGap(d, "negativeComments")),
         borderColor: "#f44336",
         backgroundColor: "rgba(244, 67, 54, 0.08)",
         tension: 0.35,
@@ -117,7 +118,7 @@ const TrendCard = ({ item, onClick }) => {
       },
       {
         label: "Neutral",
-        data: item.dailyResults.map((d) => d.neutralComments),
+        data: item.dailyResults.map((d) => valueOrGap(d, "neutralComments")),
         borderColor: "#9e9e9e",
         backgroundColor: "rgba(158, 158, 158, 0.06)",
         tension: 0.35,
@@ -148,13 +149,19 @@ const TrendCard = ({ item, onClick }) => {
             <span className="lta__stat-label">Days</span>
             <span className="lta__stat-value">{item.daysBack}</span>
           </span>
-          <span className="lta__stat lta__stat--neg">
-            <span className="lta__stat-label">Neg%</span>
-            <span className="lta__stat-value">{item.negativePercent}%</span>
-          </span>
           <span className="lta__stat lta__stat--pos">
-            <span className="lta__stat-label">Pos%</span>
-            <span className="lta__stat-value">{item.positivePercent}%</span>
+            <span className="lta__stat-label">Positive</span>
+            <span className="lta__stat-value">
+              {item.totalPositive.toLocaleString()}
+              <span className="lta__stat-pct">{item.positivePercent}%</span>
+            </span>
+          </span>
+          <span className="lta__stat lta__stat--neg">
+            <span className="lta__stat-label">Negative</span>
+            <span className="lta__stat-value">
+              {item.totalNegative.toLocaleString()}
+              <span className="lta__stat-pct">{item.negativePercent}%</span>
+            </span>
           </span>
         </div>
       </div>
@@ -208,7 +215,7 @@ const LatestTrendAnalysis = ({ onCardClick }) => {
       )}
 
       {items.length > 0 && (
-        <div className="lta__scroll">
+        <div className="lta__grid">
           {items.map((item) => (
             <TrendCard
               key={item.jobId}

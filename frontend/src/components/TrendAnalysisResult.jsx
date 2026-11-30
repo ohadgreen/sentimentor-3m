@@ -74,12 +74,14 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
   const chartData = (() => {
     if (!job || !job.dailyResults || job.dailyResults.length === 0) return null;
     const labels = job.dailyResults.map((d) => d.date);
+    // A day with nothing analyzed has no data — plot a gap instead of a misleading 0.
+    const valueOrGap = (d, key) => (d.totalCommentsAnalyzed > 0 ? d[key] : null);
     return {
       labels,
       datasets: [
         {
           label: "Positive",
-          data: job.dailyResults.map((d) => d.positiveComments),
+          data: job.dailyResults.map((d) => valueOrGap(d, "positiveComments")),
           borderColor: "#4caf50",
           backgroundColor: "rgba(76, 175, 80, 0.12)",
           tension: 0.3,
@@ -88,7 +90,7 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
         },
         {
           label: "Negative",
-          data: job.dailyResults.map((d) => d.negativeComments),
+          data: job.dailyResults.map((d) => valueOrGap(d, "negativeComments")),
           borderColor: "#f44336",
           backgroundColor: "rgba(244, 67, 54, 0.12)",
           tension: 0.3,
@@ -97,7 +99,7 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
         },
         {
           label: "Neutral",
-          data: job.dailyResults.map((d) => d.neutralComments),
+          data: job.dailyResults.map((d) => valueOrGap(d, "neutralComments")),
           borderColor: "#9e9e9e",
           backgroundColor: "rgba(158, 158, 158, 0.1)",
           tension: 0.3,
@@ -220,9 +222,11 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
                 <thead>
                   <tr>
                     <th>Date</th>
+                    <th>Videos</th>
                     <th>Total</th>
-                    <th>Positive %</th>
-                    <th>Negative %</th>
+                    <th>Positive</th>
+                    <th>Negative</th>
+                    <th>Neutral</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -232,12 +236,24 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
                     const negPct = total > 0 ? Math.round((d.negativeComments / total) * 100) : 0;
                     const [, month, day] = d.date.split("-");
                     const mmdd = `${month}/${day}`;
+                    if (total === 0) {
+                      return (
+                        <tr key={d.date} className="trend-result__tr--empty">
+                          <td>{mmdd}</td>
+                          <td colSpan={5}>
+                            {d.videoCount > 0 ? "No comments analyzed" : "No qualifying videos"}
+                          </td>
+                        </tr>
+                      );
+                    }
                     return (
                       <tr key={d.date}>
                         <td>{mmdd}</td>
+                        <td>{d.videoCount}</td>
                         <td>{total}</td>
-                        <td className="trend-result__td--positive">{posPct}%</td>
-                        <td className="trend-result__td--negative">{negPct}%</td>
+                        <td className="trend-result__td--positive">{d.positiveComments} <span className="trend-result__pct">({posPct}%)</span></td>
+                        <td className="trend-result__td--negative">{d.negativeComments} <span className="trend-result__pct">({negPct}%)</span></td>
+                        <td className="trend-result__td--neutral">{d.neutralComments}</td>
                       </tr>
                     );
                   })}
@@ -251,27 +267,48 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
       {job?.dailyResults?.some((d) => d.firstVideo) && (
         <div className="trend-result__video-section">
           <span className="trend-result__video-section-label">Videos by day</span>
-          <div className="trend-result__video-scroll">
+          <div className="trend-result__video-grid">
             {job.dailyResults
               .filter((d) => d.firstVideo)
               .map((d) => {
                 const v = d.firstVideo;
                 const [, month, day] = d.date.split("-");
+                const total = d.totalCommentsAnalyzed || 0;
+                const pct = (n) => (total > 0 ? Math.round((n / total) * 100) : 0);
                 return (
                   <div key={d.date} className="trend-result__video-card">
-                    <div className="trend-result__video-date">{`${month}/${day}`}</div>
                     <img
                       src={v.thumbnailUrl}
                       alt=""
                       className="trend-result__video-thumb"
                     />
                     <div className="trend-result__video-info">
-                      <div className="trend-result__video-title">{v.title}</div>
+                      <div className="trend-result__video-date">
+                        {`${month}/${day}`}
+                        {d.videoCount > 1 && (
+                          <span className="trend-result__video-count"> · first of {d.videoCount} videos</span>
+                        )}
+                      </div>
+                      <div className="trend-result__video-title" title={v.title}>{v.title}</div>
                       <div className="trend-result__video-stats">
                         <span>{formatCount(v.viewCount)} views</span>
                         <span>{formatCount(v.likeCount)} likes</span>
                         <span>{formatCount(v.commentCount)} comments</span>
                       </div>
+                      {total > 0 ? (
+                        <div className="trend-result__video-sentiment" title="Day totals across all analyzed videos">
+                          <span className="trend-result__video-sent trend-result__video-sent--pos">
+                            Positive <strong>{d.positiveComments}</strong> ({pct(d.positiveComments)}%)
+                          </span>
+                          <span className="trend-result__video-sent trend-result__video-sent--neg">
+                            Negative <strong>{d.negativeComments}</strong> ({pct(d.negativeComments)}%)
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="trend-result__video-sentiment trend-result__video-sentiment--empty">
+                          No comments analyzed
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
