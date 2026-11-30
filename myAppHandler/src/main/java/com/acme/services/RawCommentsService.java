@@ -160,7 +160,10 @@ public class RawCommentsService {
 
             List<ConciseComment> conciseCommentList = comments.stream().map(rawComment -> getConciseCommentFromComment(rawComment, videoId)).toList();
 
-            List<String> commentsForWordsCount = conciseCommentList.stream().map(ConciseComment::getTextDisplay).collect(Collectors.toList());
+            // Prefer plain text; textDisplay is HTML (timestamp links, &amp; entities) and is only a fallback.
+            List<String> commentsForWordsCount = conciseCommentList.stream()
+                    .map(c -> c.getTextOriginal() != null && !c.getTextOriginal().isBlank() ? c.getTextOriginal() : c.getTextDisplay())
+                    .collect(Collectors.toList());
             wordCountService.wordsCount(wordCount, sortedWordCountsMap, commentsForWordsCount);
 
             totalCommentsCount += comments.size();
