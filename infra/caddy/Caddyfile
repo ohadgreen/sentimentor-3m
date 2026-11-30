@@ -1,0 +1,12 @@
+# Caddy gets and renews a Let's Encrypt certificate for {$DOMAIN} automatically.
+# DNS for the domain must point at the server, and ports 80/443 must be open.
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# The handler permits /actuator/** without auth; keep it (and API docs) off the internet.
+	@internal path /actuator/* /swagger-ui/* /v3/api-docs*
+	respond @internal 404
+
+	reverse_proxy handler:8081
+}

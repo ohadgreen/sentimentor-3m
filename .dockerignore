@@ -1,0 +1,20 @@
+# Build outputs and local tooling
+**/target/
+frontend/node/
+frontend/node_modules/
+frontend/build/
+frontend/dist/
+frontend/.history/
+
+# Secrets and local env files: production values come from compose / build args
+**/.env
+**/.env.*
+!**/.env.example
+
+# Not needed in the image build
+.git/
+.idea/
+.claude/
+docs/
+infra/
+**/*.iml

@@ -1,0 +1,93 @@
+<!--
+    Production ActiveMQ Classic broker config for Sentimentor.
+    Mounted read-only at /opt/apache-activemq/conf/activemq.xml by docker-compose.prod.yml.
+
+    ${...} placeholders that aren't in conf/credentials.properties fall back to
+    environment variables (PropertyPlaceholderConfigurer searches the system environment),
+    so the broker credentials come from MQ_APP_USER / MQ_APP_PASSWORD in compose.
+    Don't use ACTIVEMQ_USER for this: the start script treats it as the OS user to run as
+    and switches with "su -", which drops the environment.
+    Don't set the image's ACTIVEMQ_CONNECTION_USER either: its entrypoint tries to sed this
+    file, which fails on a read-only mount.
+-->
+<beans
+  xmlns="http://www.springframework.org/schema/beans"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+  http://activemq.apache.org/schema/core http://activemq.apache.org/schema/core/activemq-core.xsd">
+
+    <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
+        <property name="locations">
+            <value>file:${activemq.conf}/credentials.properties</value>
+        </property>
+    </bean>
+
+    <broker xmlns="http://activemq.apache.org/schema/core" brokerName="localhost" dataDirectory="${activemq.data}">
+
+        <destinationPolicy>
+            <policyMap>
+              <policyEntries>
+                <!-- One DLQ per queue (e.g. DLQ.sentiment.analysis.response) instead of the shared ActiveMQ.DLQ -->
+                <policyEntry queue=">">
+                  <deadLetterStrategy>
+                    <individualDeadLetterStrategy queuePrefix="DLQ." useQueueForQueueMessages="true"/>
+                  </deadLetterStrategy>
+                </policyEntry>
+                <policyEntry topic=">">
+                  <pendingMessageLimitStrategy>
+                    <constantPendingMessageLimitStrategy limit="1000"/>
+                  </pendingMessageLimitStrategy>
+                </policyEntry>
+              </policyEntries>
+            </policyMap>
+        </destinationPolicy>
+
+        <!-- JMX stays inside the container; no remote connector in production -->
+        <managementContext>
+            <managementContext createConnector="false"/>
+        </managementContext>
+
+        <!-- KahaDB journal + index: lives on the activemq_data volume, so queued messages survive restarts -->
+        <persistenceAdapter>
+            <kahaDB directory="${activemq.data}/kahadb"/>
+        </persistenceAdapter>
+
+        <!-- Clients must authenticate -->
+        <plugins>
+            <simpleAuthenticationPlugin anonymousAccessAllowed="false">
+                <users>
+                    <authenticationUser username="${MQ_APP_USER}" password="${MQ_APP_PASSWORD}" groups="users"/>
+                </users>
+            </simpleAuthenticationPlugin>
+        </plugins>
+
+        <!-- Sized for a small VM. Above these limits producer flow control blocks senders. -->
+        <systemUsage>
+            <systemUsage>
+                <memoryUsage>
+                    <memoryUsage percentOfJvmHeap="70"/>
+                </memoryUsage>
+                <storeUsage>
+                    <storeUsage limit="5 gb"/>
+                </storeUsage>
+                <tempUsage>
+                    <tempUsage limit="1 gb"/>
+                </tempUsage>
+            </systemUsage>
+        </systemUsage>
+
+        <!-- Only OpenWire is used by the apps; AMQP/STOMP/MQTT/WS connectors are removed -->
+        <transportConnectors>
+            <transportConnector name="openwire" uri="tcp://0.0.0.0:61616?maximumConnections=200&amp;wireFormat.maxFrameSize=104857600"/>
+        </transportConnectors>
+
+        <shutdownHooks>
+            <bean xmlns="http://www.springframework.org/schema/beans" class="org.apache.activemq.hooks.SpringContextHook"/>
+        </shutdownHooks>
+
+    </broker>
+
+    <!-- Web console (port 8161). Not published to the internet; reach it through an SSH tunnel. -->
+    <import resource="jetty.xml"/>
+
+</beans>

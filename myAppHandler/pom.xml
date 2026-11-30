@@ -177,7 +177,8 @@
                             <outputDirectory>${project.build.outputDirectory}/static</outputDirectory>
                             <resources>
                                 <resource>
-                                    <directory>../frontend/build</directory>
+                                    <!-- Vite's default output directory (was CRA's "build") -->
+                                    <directory>../frontend/dist</directory>
                                 </resource>
                             </resources>
                         </configuration>

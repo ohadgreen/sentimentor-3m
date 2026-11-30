@@ -1,0 +1,219 @@
+# Production stack for a single VM (e.g. Hetzner CX22: 2 vCPU / 4 GB).
+#
+#   cp .env.example .env   # fill in values
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml --profile monitoring up -d   # + Prometheus/Grafana
+#
+# Only Caddy publishes ports to the internet (80/443). Everything else talks on the
+# internal "backend" network. The ActiveMQ console and Grafana bind to 127.0.0.1 only:
+# open them through an SSH tunnel, e.g. ssh -L 8161:localhost:8161 root@<server>.
+#
+# Stateful data lives in named volumes. On Hetzner, put Docker's data-root on a
+# Hetzner Volume (see docs/deploy-hetzner.md) so the data outlives the server.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+
+  mongodb:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["--wiredTigerCacheSizeGB", "0.5"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:?set MONGO_USER in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?set MONGO_PASSWORD in .env}
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+    networks: [backend]
+    logging: *default-logging
+
+  activemq:
+    image: apache/activemq-classic:6.2.0
+    restart: unless-stopped
+    environment:
+      # Read by infra/activemq/activemq.xml (simpleAuthenticationPlugin).
+      # Not named ACTIVEMQ_USER: the broker's start script treats that as the OS user to run as.
+      MQ_APP_USER: ${ACTIVEMQ_USER:?set ACTIVEMQ_USER in .env}
+      MQ_APP_PASSWORD: ${ACTIVEMQ_PASSWORD:?set ACTIVEMQ_PASSWORD in .env}
+      # Web console login (the image's entrypoint writes it to users.properties)
+      ACTIVEMQ_WEB_USER: ${ACTIVEMQ_WEB_USER:-admin}
+      ACTIVEMQ_WEB_PASSWORD: ${ACTIVEMQ_WEB_PASSWORD:?set ACTIVEMQ_WEB_PASSWORD in .env}
+      # The image's ACTIVEMQ_OPTS carries -Xmx1G, above the container limit below.
+      # Same options as the image default, with a 256 MB heap.
+      ACTIVEMQ_OPTS: "-Xms64M -Xmx256M -Djava.util.logging.config.file=logging.properties -Djava.security.auth.login.config=/opt/apache-activemq/conf/login.config -Djetty.host=0.0.0.0"
+    volumes:
+      - activemq_data:/opt/apache-activemq/data            # KahaDB: queued messages survive restarts
+      - ./infra/activemq/activemq.xml:/opt/apache-activemq/conf/activemq.xml:ro
+    ports:
+      - "127.0.0.1:8161:8161"                             # web console, SSH tunnel only
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/61616"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 448m
+    networks: [backend]
+    logging: *default-logging
+
+  handler:
+    build:
+      context: .
+      dockerfile: myAppHandler/Dockerfile
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in .env}
+    image: sentimentor/handler:latest
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: db                            # MongoDB persistence implementations
+      MONGODB_URI: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongodb:27017/${MONGO_DB:-sentimentor}?authSource=admin
+      # failover: reconnects automatically after a broker restart; timeout: a send fails after 3 s instead of blocking forever
+      ACTIVEMQ_BROKER_URL: "failover:(tcp://activemq:61616)?initialReconnectDelay=100&maxReconnectAttempts=-1&timeout=3000"
+      ACTIVEMQ_USER: ${ACTIVEMQ_USER}
+      ACTIVEMQ_PASSWORD: ${ACTIVEMQ_PASSWORD}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:?set YOUTUBE_API_KEY in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      CORS_ENABLED: "true"
+      CORS_ALLOWED_ORIGIN: https://${DOMAIN:?set DOMAIN in .env}
+      SWAGGER_ENABLED: "false"
+      SERVER_SHUTDOWN: graceful                             # finish in-flight requests on stop
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      activemq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+    networks: [backend]
+    logging: *default-logging
+
+  aiworker:
+    build:
+      context: .
+      dockerfile: aiWorker/Dockerfile
+    image: sentimentor/aiworker:latest
+    restart: unless-stopped
+    environment:
+      ACTIVEMQ_BROKER_URL: "failover:(tcp://activemq:61616)?initialReconnectDelay=100&maxReconnectAttempts=-1&timeout=3000"
+      ACTIVEMQ_USER: ${ACTIVEMQ_USER}
+      ACTIVEMQ_PASSWORD: ${ACTIVEMQ_PASSWORD}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY in .env}
+      OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-5-nano}
+      SERVER_SHUTDOWN: graceful
+    depends_on:
+      activemq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    networks: [backend]
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data                                    # TLS certificates
+      - caddy_config:/config
+    depends_on:
+      handler:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    networks: [backend]
+    logging: *default-logging
+
+  # ---- Optional: docker compose -f docker-compose.prod.yml --profile monitoring up -d ----
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    networks: [backend]
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    environment:
+      # Not required (:?) because compose would demand it even without the monitoring profile.
+      # Grafana is bound to localhost; set a real password in .env anyway.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:3001:3000"                               # SSH tunnel only
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    networks: [backend]
+    logging: *default-logging
+
+volumes:
+  mongo_data:
+  activemq_data:
+  caddy_data:
+  caddy_config:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  backend:

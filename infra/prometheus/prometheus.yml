@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: myAppHandler
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['handler:8081']
+
+  - job_name: aiWorker
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['aiworker:8082']
