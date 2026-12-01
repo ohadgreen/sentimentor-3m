@@ -12,6 +12,7 @@ import {
 } from 'chart.js';
 import { Bar } from 'react-chartjs-2';
 import { formatDateString } from "../../utils/Utils";
+import { sortWordsFrequency } from "../../utils/wordsFrequency";
 import CommentListItem from "./CommentListItem";
 import SentimentAnalysis from "./SentimentAnalysis";
 import VideoPlayer from "./VideoPlayer";
@@ -210,7 +211,8 @@ const VideoCommentsAnalysis = (props) => {
     const handleBarClick = (event, elements) => {
         if (elements.length > 0) {
             const elementIndex = elements[0].index;
-            const words = Object.keys(initialCommentsSummary.wordsFrequency);
+            // Must use the same ordering as the chart labels
+            const { words } = sortWordsFrequency(initialCommentsSummary.wordsFrequency);
             const clickedWord = words[elementIndex];
             filterCommentsByWord(clickedWord);
         }
@@ -288,8 +290,7 @@ const VideoCommentsAnalysis = (props) => {
     if (!initialCommentsSummary || !initialCommentsSummary.wordsFrequency) return <div>No data found</div>;
 
     // Prepare chart data
-    const words = Object.keys(initialCommentsSummary.wordsFrequency);
-    const frequencies = Object.values(initialCommentsSummary.wordsFrequency);
+    const { words, frequencies } = sortWordsFrequency(initialCommentsSummary.wordsFrequency);
 
     const chartData = {
         labels: words,
