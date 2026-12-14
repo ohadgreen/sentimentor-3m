@@ -3,18 +3,26 @@ package com.acme.services;
 import com.acme.model.trend.DailyTrendResult;
 import com.acme.model.trend.TrendAnalysisJob;
 import com.acme.model.trend.TrendAnalysisRequest;
+import com.acme.model.trend.TrendDateRules;
 import com.acme.model.trend.TrendJobStatus;
 import com.acme.repositories.TrendAnalysisJobRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.context.event.EventListener;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class TrendAnalysisOrchestrationService {
@@ -23,28 +31,46 @@ public class TrendAnalysisOrchestrationService {
 
     private final TrendAnalysisJobRepository trendJobRepository;
     private final TrendDayProcessor dayProcessor;
+    private final Clock clock;
 
     @Lazy
     @Autowired
     private TrendAnalysisOrchestrationService self;
 
     public TrendAnalysisOrchestrationService(TrendAnalysisJobRepository trendJobRepository,
-                                             TrendDayProcessor dayProcessor) {
+                                             TrendDayProcessor dayProcessor,
+                                             Clock clock) {
         this.trendJobRepository = trendJobRepository;
         this.dayProcessor = dayProcessor;
+        this.clock = clock;
     }
 
     public String startTrendJob(TrendAnalysisRequest request, String userId) {
+        validateRanges(request.getDaysBack(), request.getDaysForward());
         String jobId = UUID.randomUUID().toString();
         TrendAnalysisJob job = new TrendAnalysisJob(jobId, userId, request.getSearchQuery(),
                 request.getSentimentObject(), request.getDaysBack(),
                 request.getCommentsPerVideo(), request.getVideosPerDay(), request.getDaysForward());
+        job.initSchedule(LocalDate.now(clock));
         trendJobRepository.save(job);
         logger.info("Created trend job: {}", jobId);
         self.runTrendJob(jobId);  // called via proxy so @Async takes effect
         return jobId;
     }
 
+    private static void validateRanges(int daysBack, int daysForward) {
+        boolean inRange = daysBack >= 0 && daysBack <= TrendDateRules.MAX_DAYS
+                && daysForward >= 0 && daysForward <= TrendDateRules.MAX_DAYS;
+        if (!inRange || daysBack + daysForward < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "daysBack and daysForward must be 0-" + TrendDateRules.MAX_DAYS + " and at least one day in total");
+        }
+    }
+
+    /**
+     * Processes the backward days that are not yet in the job's results (so an interrupted job resumes where
+     * it stopped), then hands the job to forward monitoring or completes it.
+     */
     @Async("trendAnalysisExecutor")
     public void runTrendJob(String jobId) {
         TrendAnalysisJob job = trendJobRepository.findById(jobId).orElse(null);
@@ -54,31 +80,44 @@ public class TrendAnalysisOrchestrationService {
         }
 
         job.setJobStatus(TrendJobStatus.IN_PROGRESS);
-        job.setTotalDays(job.getDaysBack());
         trendJobRepository.save(job);
 
         try {
-            LocalDate today = LocalDate.now(ZoneOffset.UTC);
+            LocalDate backwardEnd = job.effectiveBackwardEndDate();
+            Set<String> processed = job.getDailyResults().stream()
+                    .map(DailyTrendResult::getDate)
+                    .collect(Collectors.toSet());
 
-            for (int i = job.getDaysBack(); i >= 1; i--) {
-                LocalDate day = today.minusDays(i);
+            for (int i = job.getDaysBack() - 1; i >= 0; i--) {
+                LocalDate day = backwardEnd.minusDays(i);
+                if (processed.contains(day.toString())) continue;
+
                 logger.info("Trend job {}: processing day {}", jobId, day);
-
-                DailyTrendResult dayResult = dayProcessor.processDay(job, day).result();
-                job.getDailyResults().add(dayResult);
+                job.getDailyResults().add(dayProcessor.processDay(job, day).result());
                 job.setDaysCompleted(job.getDaysCompleted() + 1);
                 trendJobRepository.save(job);
             }
 
-            job.setJobStatus(TrendJobStatus.COMPLETED);
+            job.setJobStatus(job.getNextForwardDate() != null ? TrendJobStatus.MONITORING : TrendJobStatus.COMPLETED);
             trendJobRepository.save(job);
-            logger.info("Trend job {} completed", jobId);
+            logger.info("Trend job {} backward phase done, status {}", jobId, job.getJobStatus());
 
         } catch (Exception e) {
             logger.error("Trend job {} failed", jobId, e);
             job.setJobStatus(TrendJobStatus.FAILED);
             job.setErrorMessage(e.getMessage());
             trendJobRepository.save(job);
+        }
+    }
+
+    /** Restarts jobs whose backward phase was interrupted by an application restart. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void resumeInterruptedJobs() {
+        List<TrendAnalysisJob> interrupted =
+                trendJobRepository.findByJobStatusIn(List.of(TrendJobStatus.PENDING, TrendJobStatus.IN_PROGRESS));
+        for (TrendAnalysisJob job : interrupted) {
+            logger.info("Resuming interrupted trend job {}", job.getJobId());
+            self.runTrendJob(job.getJobId());
         }
     }
 }
