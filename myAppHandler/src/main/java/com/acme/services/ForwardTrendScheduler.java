@@ -50,6 +50,9 @@ public class ForwardTrendScheduler {
             } catch (YouTubeQuotaExceededException e) {
                 logger.warn("YouTube quota exceeded; stopping forward tick, will retry next tick");
                 return;
+            } catch (RuntimeException e) {
+                // One broken job must not block forward days of the others
+                logger.error("Trend job {}: forward processing failed", due.getJobId(), e);
             }
         }
     }

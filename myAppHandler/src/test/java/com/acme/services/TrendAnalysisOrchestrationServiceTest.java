@@ -241,4 +241,63 @@ class TrendAnalysisOrchestrationServiceTest {
         assertThat(service.latestJobsForUser("u1")).extracting(TrendAnalysisJob::getJobId)
                 .containsExactly("m1", "a", "b");
     }
+
+    @Test
+    void resumeMarksStaleInterruptedJobsFailedInsteadOfRerunning() {
+        TrendAnalysisJob stale = new TrendAnalysisJob("old", "u1", "q", "obj", 3, 100, 1, 0);
+        stale.setBackwardEndDate("2026-10-01");
+        stale.setJobStatus(TrendJobStatus.IN_PROGRESS);
+        TrendAnalysisJob recent = new TrendAnalysisJob("new", "u1", "q", "obj", 1, 100, 1, 0);
+        recent.setBackwardEndDate("2026-12-11"); // today minus 3: still resumed
+        recent.setJobStatus(TrendJobStatus.IN_PROGRESS);
+        store.put("old", stale);
+        store.put("new", recent);
+        when(repo.findByJobStatusIn(any())).thenReturn(List.of(stale, recent));
+
+        service.resumeInterruptedJobs();
+
+        verify(processor, never()).processDay(eq(stale), any());
+        assertThat(stale.getJobStatus()).isEqualTo(TrendJobStatus.FAILED);
+        assertThat(stale.getErrorMessage()).contains("Interrupted");
+        assertThat(recent.getJobStatus()).isEqualTo(TrendJobStatus.COMPLETED);
+    }
+
+    @Test
+    void resumeKeepsGoingWhenExecutorRejectsAJob() {
+        TrendAnalysisJob a = new TrendAnalysisJob("a", "u1", "q", "obj", 1, 100, 1, 0);
+        a.setBackwardEndDate("2026-12-13");
+        TrendAnalysisJob b = new TrendAnalysisJob("b", "u1", "q", "obj", 1, 100, 1, 0);
+        b.setBackwardEndDate("2026-12-13");
+        when(repo.findByJobStatusIn(any())).thenReturn(List.of(a, b));
+        TrendAnalysisOrchestrationService proxy = mock(TrendAnalysisOrchestrationService.class);
+        org.mockito.Mockito.doThrow(new org.springframework.core.task.TaskRejectedException("full"))
+                .when(proxy).runTrendJob("a");
+        ReflectionTestUtils.setField(service, "self", proxy);
+
+        service.resumeInterruptedJobs();
+
+        verify(proxy).runTrendJob("b");
+    }
+
+    @Test
+    void interruptedBackwardDayIsNotSavedAndJobStaysInProgress() {
+        TrendAnalysisJob j = new TrendAnalysisJob("j7", "u1", "q", "obj", 2, 100, 1, 3);
+        j.initSchedule(LocalDate.parse("2026-12-14"));
+        store.put("j7", j);
+        org.mockito.Mockito.doAnswer(inv -> {
+            Thread.currentThread().interrupt(); // shutdown interrupts the executor thread mid-day
+            return new DayOutcome(new DailyTrendResult(inv.<LocalDate>getArgument(1).toString()), true);
+        }).when(processor).processDay(any(), any());
+
+        try {
+            service.runTrendJob("j7");
+        } finally {
+            Thread.interrupted(); // clear the flag for other tests
+        }
+
+        verify(processor, times(1)).processDay(any(), any());
+        assertThat(j.getDailyResults()).isEmpty();
+        assertThat(j.getDaysCompleted()).isZero();
+        assertThat(j.getJobStatus()).isEqualTo(TrendJobStatus.IN_PROGRESS);
+    }
 }

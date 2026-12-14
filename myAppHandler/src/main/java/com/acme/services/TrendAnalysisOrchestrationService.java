@@ -30,6 +30,7 @@ import java.util.stream.Collectors;
 public class TrendAnalysisOrchestrationService {
 
     private static final Logger logger = LoggerFactory.getLogger(TrendAnalysisOrchestrationService.class);
+    static final int RESUME_WINDOW_DAYS = 3;
 
     private final TrendAnalysisJobRepository trendJobRepository;
     private final TrendDayProcessor dayProcessor;
@@ -98,7 +99,13 @@ public class TrendAnalysisOrchestrationService {
                 if (processed.contains(day.toString())) continue;
 
                 logger.info("Trend job {}: processing day {}", jobId, day);
-                job.getDailyResults().add(dayProcessor.processDay(job, day).result());
+                DailyTrendResult dayResult = dayProcessor.processDay(job, day).result();
+                if (Thread.currentThread().isInterrupted()) {
+                    // Shutting down: don't save a partial day; the job stays IN_PROGRESS and resumes on restart
+                    logger.info("Trend job {} interrupted on day {}; will resume after restart", jobId, day);
+                    return;
+                }
+                job.getDailyResults().add(dayResult);
                 job.setDaysCompleted(job.getDaysCompleted() + 1);
                 trendJobRepository.save(job);
             }
@@ -115,14 +122,30 @@ public class TrendAnalysisOrchestrationService {
         }
     }
 
-    /** Restarts jobs whose backward phase was interrupted by an application restart. */
+    /**
+     * Restarts jobs whose backward phase was interrupted by an application restart. Jobs whose window ended
+     * more than {@value #RESUME_WINDOW_DAYS} days ago are marked FAILED instead: nobody is waiting for them,
+     * and re-running them would spend YouTube quota and analysis cost.
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void resumeInterruptedJobs() {
+        LocalDate oldestResumable = LocalDate.now(clock).minusDays(RESUME_WINDOW_DAYS);
         List<TrendAnalysisJob> interrupted =
                 trendJobRepository.findByJobStatusIn(List.of(TrendJobStatus.PENDING, TrendJobStatus.IN_PROGRESS));
         for (TrendAnalysisJob job : interrupted) {
-            logger.info("Resuming interrupted trend job {}", job.getJobId());
-            self.runTrendJob(job.getJobId());
+            try {
+                if (job.effectiveBackwardEndDate().isBefore(oldestResumable)) {
+                    logger.info("Not resuming stale interrupted trend job {}", job.getJobId());
+                    job.setJobStatus(TrendJobStatus.FAILED);
+                    job.setErrorMessage("Interrupted by a server restart");
+                    trendJobRepository.save(job);
+                    continue;
+                }
+                logger.info("Resuming interrupted trend job {}", job.getJobId());
+                self.runTrendJob(job.getJobId());
+            } catch (RuntimeException e) {
+                logger.error("Could not resume trend job {}", job.getJobId(), e);
+            }
         }
     }
 

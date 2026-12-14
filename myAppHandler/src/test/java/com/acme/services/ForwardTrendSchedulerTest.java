@@ -182,4 +182,17 @@ class ForwardTrendSchedulerTest {
 
         verify(repo).findByJobStatusAndNextForwardDateLessThanEqual(TrendJobStatus.MONITORING, "2026-12-18");
     }
+
+    @Test
+    void brokenJobDoesNotStopOtherJobs() {
+        TrendAnalysisJob broken = monitoringJob("j1", "not-a-date", "2026-12-23");
+        TrendAnalysisJob healthy = monitoringJob("j2", "2026-12-18", "2026-12-23");
+        dueJobs(broken, healthy);
+        processorSucceeds();
+
+        scheduler.tick();
+
+        verify(processor).processDay(eq(healthy), eq(LocalDate.parse("2026-12-18")));
+        assertThat(store.get("j2").getNextForwardDate()).isEqualTo("2026-12-19");
+    }
 }
