@@ -13,6 +13,9 @@ public class TrendAnalysisJobDto {
     private int daysBack;
     private int commentsPerVideo;
     private int videosPerDay;
+    private int daysForward;
+    private String nextForwardDate;
+    private String forwardEndDate;
     private TrendJobStatus jobStatus;
     private int daysCompleted;
     private int totalDays;
@@ -43,6 +46,9 @@ public class TrendAnalysisJobDto {
         dto.daysBack = job.getDaysBack();
         dto.commentsPerVideo = job.getCommentsPerVideo();
         dto.videosPerDay = job.getVideosPerDay();
+        dto.daysForward = job.getDaysForward();
+        dto.nextForwardDate = job.getNextForwardDate();
+        dto.forwardEndDate = job.getForwardEndDate();
         dto.jobStatus = job.getJobStatus();
         dto.daysCompleted = job.getDaysCompleted();
         dto.totalDays = job.getTotalDays();
@@ -105,6 +111,18 @@ public class TrendAnalysisJobDto {
 
     public int getVideosPerDay() {
         return videosPerDay;
+    }
+
+    public int getDaysForward() {
+        return daysForward;
+    }
+
+    public String getNextForwardDate() {
+        return nextForwardDate;
+    }
+
+    public String getForwardEndDate() {
+        return forwardEndDate;
     }
 
     public TrendJobStatus getJobStatus() {

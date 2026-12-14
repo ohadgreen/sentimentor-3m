@@ -6,6 +6,7 @@ public class TrendAnalysisRequest {
     private int daysBack;
     private int commentsPerVideo;
     private int videosPerDay;
+    private int daysForward;
 
     public String getSearchQuery() {
         return searchQuery;
@@ -45,5 +46,13 @@ public class TrendAnalysisRequest {
 
     public void setVideosPerDay(int videosPerDay) {
         this.videosPerDay = videosPerDay;
+    }
+
+    public int getDaysForward() {
+        return daysForward;
+    }
+
+    public void setDaysForward(int daysForward) {
+        this.daysForward = daysForward;
     }
 }

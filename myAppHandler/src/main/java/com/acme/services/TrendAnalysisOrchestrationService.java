@@ -65,7 +65,7 @@ public class TrendAnalysisOrchestrationService {
         String jobId = UUID.randomUUID().toString();
         TrendAnalysisJob job = new TrendAnalysisJob(jobId, userId, request.getSearchQuery(),
                 request.getSentimentObject(), request.getDaysBack(),
-                request.getCommentsPerVideo(), request.getVideosPerDay());
+                request.getCommentsPerVideo(), request.getVideosPerDay(), request.getDaysForward());
         trendJobRepository.save(job);
         logger.info("Created trend job: {}", jobId);
         self.runTrendJob(jobId);  // called via proxy so @Async takes effect
