@@ -12,6 +12,7 @@ import {
 import { Pie, Line } from "react-chartjs-2";
 import "./LatestTrendAnalysis.css";
 import { apiFetch } from "../utils/api";
+import { buildTrendSeries } from "../utils/trendSeries";
 
 ChartJS.register(
   ArcElement,
@@ -41,7 +42,7 @@ const PIE_OPTIONS = {
   },
 };
 
-const buildLineOptions = (item) => ({
+const buildLineOptions = (series) => ({
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
@@ -59,8 +60,8 @@ const buildLineOptions = (item) => ({
     tooltip: {
       callbacks: {
         afterLabel: (ctx) => {
-          const day = item.dailyResults[ctx.dataIndex];
-          return `Total: ${day.totalCommentsAnalyzed}`;
+          const total = series.totals[ctx.dataIndex];
+          return total == null ? "" : `Total: ${total}`;
         },
       },
     },
@@ -94,12 +95,14 @@ const TrendCard = ({ item, onClick }) => {
     ],
   };
 
+  const series = buildTrendSeries(item);
   const lineData = {
-    labels: item.dailyResults.map((d) => d.date),
+    labels: series.labels,
     datasets: [
       {
         label: "Positive",
-        data: item.dailyResults.map((d) => d.positiveComments),
+        data: series.positive,
+        spanGaps: false,
         borderColor: "#4caf50",
         backgroundColor: "rgba(76, 175, 80, 0.1)",
         tension: 0.35,
@@ -108,7 +111,8 @@ const TrendCard = ({ item, onClick }) => {
       },
       {
         label: "Negative",
-        data: item.dailyResults.map((d) => d.negativeComments),
+        data: series.negative,
+        spanGaps: false,
         borderColor: "#f44336",
         backgroundColor: "rgba(244, 67, 54, 0.08)",
         tension: 0.35,
@@ -117,7 +121,8 @@ const TrendCard = ({ item, onClick }) => {
       },
       {
         label: "Neutral",
-        data: item.dailyResults.map((d) => d.neutralComments),
+        data: series.neutral,
+        spanGaps: false,
         borderColor: "#9e9e9e",
         backgroundColor: "rgba(158, 158, 158, 0.06)",
         tension: 0.35,
@@ -138,6 +143,9 @@ const TrendCard = ({ item, onClick }) => {
           <span className="lta__card-object" title={item.sentimentObject}>
             {item.sentimentObject}
           </span>
+          {item.jobStatus === "MONITORING" && (
+            <span className="lta__card-monitoring">Monitoring</span>
+          )}
         </div>
         <div className="lta__card-stats">
           <span className="lta__stat">
@@ -146,7 +154,7 @@ const TrendCard = ({ item, onClick }) => {
           </span>
           <span className="lta__stat">
             <span className="lta__stat-label">Days</span>
-            <span className="lta__stat-value">{item.daysBack}</span>
+            <span className="lta__stat-value">{item.totalDays}</span>
           </span>
           <span className="lta__stat lta__stat--neg">
             <span className="lta__stat-label">Neg%</span>
@@ -164,7 +172,7 @@ const TrendCard = ({ item, onClick }) => {
           <Pie data={pieData} options={PIE_OPTIONS} />
         </div>
         <div className="lta__card-line">
-          <Line data={lineData} options={buildLineOptions(item)} />
+          <Line data={lineData} options={buildLineOptions(series)} />
         </div>
       </div>
     </div>
