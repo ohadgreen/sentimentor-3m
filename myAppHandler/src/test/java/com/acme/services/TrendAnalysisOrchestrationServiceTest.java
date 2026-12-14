@@ -55,7 +55,7 @@ class TrendAnalysisOrchestrationServiceTest {
         when(processor.processDay(any(), any())).thenAnswer(inv ->
                 new DayOutcome(new DailyTrendResult(inv.<LocalDate>getArgument(1).toString()), false));
         Clock clock = Clock.fixed(Instant.parse("2026-12-14T10:00:00Z"), ZoneOffset.UTC);
-        service = new TrendAnalysisOrchestrationService(repo, processor, clock);
+        service = new TrendAnalysisOrchestrationService(repo, processor, new TrendJobStore(repo), clock);
         ReflectionTestUtils.setField(service, "self", service);
     }
 
@@ -174,5 +174,71 @@ class TrendAnalysisOrchestrationServiceTest {
         assertThat(running.getJobStatus()).isEqualTo(TrendJobStatus.COMPLETED);
         verify(processor).processDay(eq(pending), eq(LocalDate.parse("2026-12-13")));
         verify(processor).processDay(eq(running), eq(LocalDate.parse("2026-12-12")));
+    }
+
+    private TrendAnalysisJob storedJob(String id, String owner, TrendJobStatus status) {
+        TrendAnalysisJob j = new TrendAnalysisJob(id, owner, "q", "obj", 0, 100, 1, 10);
+        j.setBackwardEndDate("2026-12-13");
+        j.setNextForwardDate("2026-12-14");
+        j.setForwardEndDate("2026-12-23");
+        j.setJobStatus(status);
+        store.put(id, j);
+        return j;
+    }
+
+    private static void assertStatus(Throwable e, HttpStatus status) {
+        assertThat(e).isInstanceOf(ResponseStatusException.class);
+        assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(status);
+    }
+
+    @Test
+    void extendRejectsOutOfRangeDays() {
+        storedJob("m1", "u1", TrendJobStatus.MONITORING);
+        assertStatus(org.assertj.core.api.Assertions.catchThrowable(() -> service.extendJob("m1", "u1", 0)), HttpStatus.BAD_REQUEST);
+        assertStatus(org.assertj.core.api.Assertions.catchThrowable(() -> service.extendJob("m1", "u1", 31)), HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void extendRejectsMissingJob() {
+        assertStatus(org.assertj.core.api.Assertions.catchThrowable(() -> service.extendJob("nope", "u1", 7)), HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void extendRejectsOtherUsersJob() {
+        storedJob("m1", "u1", TrendJobStatus.MONITORING);
+        assertStatus(org.assertj.core.api.Assertions.catchThrowable(() -> service.extendJob("m1", "u2", 7)), HttpStatus.FORBIDDEN);
+        verify(repo, never()).save(any());
+        assertThat(store.get("m1").getForwardEndDate()).isEqualTo("2026-12-23");
+    }
+
+    @Test
+    void extendRejectsFailedAndRunningJobs() {
+        storedJob("f1", "u1", TrendJobStatus.FAILED);
+        storedJob("r1", "u1", TrendJobStatus.IN_PROGRESS);
+        assertStatus(org.assertj.core.api.Assertions.catchThrowable(() -> service.extendJob("f1", "u1", 7)), HttpStatus.CONFLICT);
+        assertStatus(org.assertj.core.api.Assertions.catchThrowable(() -> service.extendJob("r1", "u1", 7)), HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void extendMonitoringJobContinuesWithoutGap() {
+        storedJob("m1", "u1", TrendJobStatus.MONITORING);
+
+        TrendAnalysisJob extended = service.extendJob("m1", "u1", 7);
+
+        assertThat(extended.getForwardEndDate()).isEqualTo("2026-12-30");
+        assertThat(extended.getNextForwardDate()).isEqualTo("2026-12-14");
+        verify(repo).save(extended);
+    }
+
+    @Test
+    void latestPutsMonitoringFirstWithoutDuplicates() {
+        TrendAnalysisJob m1 = storedJob("m1", "u1", TrendJobStatus.MONITORING);
+        TrendAnalysisJob a = storedJob("a", "u1", TrendJobStatus.COMPLETED);
+        TrendAnalysisJob b = storedJob("b", "u1", TrendJobStatus.COMPLETED);
+        when(repo.findByUserIdAndJobStatusOrderByCreateDateDesc("u1", TrendJobStatus.MONITORING)).thenReturn(List.of(m1));
+        when(repo.findTop10ByUserIdOrderByCreateDateDesc("u1")).thenReturn(List.of(a, m1, b));
+
+        assertThat(service.latestJobsForUser("u1")).extracting(TrendAnalysisJob::getJobId)
+                .containsExactly("m1", "a", "b");
     }
 }

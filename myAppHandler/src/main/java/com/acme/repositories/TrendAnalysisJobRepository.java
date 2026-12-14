@@ -10,6 +10,8 @@ import java.util.List;
 public interface TrendAnalysisJobRepository extends MongoRepository<TrendAnalysisJob, String> {
     List<TrendAnalysisJob> findTop10ByUserIdOrderByCreateDateDesc(String userId);
 
+    List<TrendAnalysisJob> findByUserIdAndJobStatusOrderByCreateDateDesc(String userId, TrendJobStatus status);
+
     List<TrendAnalysisJob> findByJobStatusIn(Collection<TrendJobStatus> statuses);
 
     List<TrendAnalysisJob> findByJobStatusAndNextForwardDateLessThanEqual(TrendJobStatus status, String date);

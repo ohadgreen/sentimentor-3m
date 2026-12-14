@@ -1,5 +1,6 @@
 package com.acme.controllers;
 
+import com.acme.model.trend.ExtendTrendRequest;
 import com.acme.model.trend.TrendAnalysisJobDto;
 import com.acme.model.trend.TrendAnalysisRequest;
 import com.acme.repositories.TrendAnalysisJobRepository;
@@ -33,10 +34,17 @@ public class TrendAnalysisController {
 
     @GetMapping("/latest")
     public List<TrendAnalysisJobDto> getLatestTrendJobs(Authentication auth) {
-        return trendJobRepository.findTop10ByUserIdOrderByCreateDateDesc(auth.getName())
+        return orchestrationService.latestJobsForUser(auth.getName())
                 .stream()
                 .map(TrendAnalysisJobDto::from)
                 .toList();
+    }
+
+    @PostMapping("/{jobId}/extend")
+    public TrendAnalysisJobDto extendTrendJob(@PathVariable String jobId,
+                                              @RequestBody ExtendTrendRequest request,
+                                              Authentication auth) {
+        return TrendAnalysisJobDto.from(orchestrationService.extendJob(jobId, auth.getName(), request.getDays()));
     }
 
     @GetMapping("/{jobId}")

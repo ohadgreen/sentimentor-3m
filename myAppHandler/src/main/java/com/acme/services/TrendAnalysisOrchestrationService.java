@@ -19,6 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -31,6 +33,7 @@ public class TrendAnalysisOrchestrationService {
 
     private final TrendAnalysisJobRepository trendJobRepository;
     private final TrendDayProcessor dayProcessor;
+    private final TrendJobStore jobStore;
     private final Clock clock;
 
     @Lazy
@@ -39,9 +42,11 @@ public class TrendAnalysisOrchestrationService {
 
     public TrendAnalysisOrchestrationService(TrendAnalysisJobRepository trendJobRepository,
                                              TrendDayProcessor dayProcessor,
+                                             TrendJobStore jobStore,
                                              Clock clock) {
         this.trendJobRepository = trendJobRepository;
         this.dayProcessor = dayProcessor;
+        this.jobStore = jobStore;
         this.clock = clock;
     }
 
@@ -119,5 +124,41 @@ public class TrendAnalysisOrchestrationService {
             logger.info("Resuming interrupted trend job {}", job.getJobId());
             self.runTrendJob(job.getJobId());
         }
+    }
+
+    /**
+     * Adds {@code days} forward days to a MONITORING or COMPLETED job owned by {@code userId}.
+     * See {@link TrendAnalysisJob#extendForward} for where the new days start.
+     */
+    public TrendAnalysisJob extendJob(String jobId, String userId, int days) {
+        if (days < 1 || days > TrendDateRules.MAX_DAYS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "days must be 1-" + TrendDateRules.MAX_DAYS);
+        }
+        LocalDate today = LocalDate.now(clock);
+        return jobStore.update(jobId, job -> {
+            if (!userId.equals(job.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not your trend analysis");
+            }
+            if (job.getJobStatus() != TrendJobStatus.MONITORING && job.getJobStatus() != TrendJobStatus.COMPLETED) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Trend analysis in status " + job.getJobStatus() + " can't be extended");
+            }
+            job.extendForward(days, today);
+            logger.info("Trend job {} extended by {} days, now until {}", jobId, days, job.getForwardEndDate());
+        }).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Trend analysis not found"));
+    }
+
+    /** All of the user's MONITORING jobs (newest first), then their 10 most recent other jobs. */
+    public List<TrendAnalysisJob> latestJobsForUser(String userId) {
+        List<TrendAnalysisJob> result = new ArrayList<>(
+                trendJobRepository.findByUserIdAndJobStatusOrderByCreateDateDesc(userId, TrendJobStatus.MONITORING));
+        Set<String> included = new HashSet<>();
+        result.forEach(j -> included.add(j.getJobId()));
+        for (TrendAnalysisJob job : trendJobRepository.findTop10ByUserIdOrderByCreateDateDesc(userId)) {
+            if (included.add(job.getJobId())) {
+                result.add(job);
+            }
+        }
+        return result;
     }
 }
