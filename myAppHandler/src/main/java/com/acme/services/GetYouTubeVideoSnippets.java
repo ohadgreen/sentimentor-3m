@@ -52,7 +52,7 @@ public class GetYouTubeVideoSnippets {
     public VideoSearchResult searchVideos(String searchTerm, String pageToken,
                                           Instant publishedAfter, Instant publishedBefore) {
         try {
-            return searchVideosOrThrow(searchTerm, pageToken, publishedAfter, publishedBefore);
+            return search(searchTerm, pageToken, publishedAfter, publishedBefore, false);
         } catch (YouTubeSearchFailedException e) {
             return null;
         }
@@ -60,10 +60,16 @@ public class GetYouTubeVideoSnippets {
 
     /**
      * Same as {@link #searchVideos(String, String, Instant, Instant)}, but reports I/O failures as
-     * {@link YouTubeSearchFailedException} instead of returning null.
+     * {@link YouTubeSearchFailedException} instead of returning null — including a failed statistics
+     * call, since videos without statistics would all be filtered out as "no qualifying videos".
      */
     public VideoSearchResult searchVideosOrThrow(String searchTerm, String pageToken,
                                                  Instant publishedAfter, Instant publishedBefore) {
+        return search(searchTerm, pageToken, publishedAfter, publishedBefore, true);
+    }
+
+    private VideoSearchResult search(String searchTerm, String pageToken, Instant publishedAfter,
+                                     Instant publishedBefore, boolean strictStatistics) {
         String searchUri = buildSearchUri(searchTerm, pageToken,
                 ISO_FORMATTER.format(publishedAfter),
                 publishedBefore != null ? ISO_FORMATTER.format(publishedBefore) : null);
@@ -88,7 +94,7 @@ public class GetYouTubeVideoSnippets {
             VideoSearchResult result = objectMapper.readValue(connection.getInputStream(), VideoSearchResult.class);
 
             if (result != null && result.getItems() != null && !result.getItems().isEmpty()) {
-                enrichWithStatistics(result, objectMapper);
+                enrichWithStatistics(result, objectMapper, strictStatistics);
             }
 
             return result;
@@ -119,7 +125,7 @@ public class GetYouTubeVideoSnippets {
         return uri.toString();
     }
 
-    private void enrichWithStatistics(VideoSearchResult result, ObjectMapper objectMapper) {
+    private void enrichWithStatistics(VideoSearchResult result, ObjectMapper objectMapper, boolean strict) {
         List<String> videoIds = result.getItems().stream()
                 .filter(item -> item.getId() != null && item.getId().getVideoId() != null)
                 .map(item -> item.getId().getVideoId())
@@ -137,6 +143,10 @@ public class GetYouTubeVideoSnippets {
 
             HttpURLConnection connection = (HttpURLConnection) url.openConnection();
             connection.setRequestMethod("GET");
+
+            if (strict && connection.getResponseCode() == 403) {
+                throw new YouTubeQuotaExceededException();
+            }
 
             VideoDetailsResult detailsResult = objectMapper.readValue(connection.getInputStream(), VideoDetailsResult.class);
 
@@ -161,6 +171,9 @@ public class GetYouTubeVideoSnippets {
 
         } catch (IOException | URISyntaxException e) {
             logger.error("Error fetching video statistics for ids: {}", ids, e);
+            if (strict) {
+                throw new YouTubeSearchFailedException(e);
+            }
         }
     }
 
