@@ -11,4 +11,6 @@ public interface TrendAnalysisJobRepository extends MongoRepository<TrendAnalysi
     List<TrendAnalysisJob> findTop10ByUserIdOrderByCreateDateDesc(String userId);
 
     List<TrendAnalysisJob> findByJobStatusIn(Collection<TrendJobStatus> statuses);
+
+    List<TrendAnalysisJob> findByJobStatusAndNextForwardDateLessThanEqual(TrendJobStatus status, String date);
 }
