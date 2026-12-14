@@ -1,6 +1,7 @@
 package com.acme.services;
 
 import com.acme.exceptions.YouTubeQuotaExceededException;
+import com.acme.exceptions.YouTubeSearchFailedException;
 import com.acme.model.ytsearch.VideoDetailsItem;
 import com.acme.model.ytsearch.VideoDetailsResult;
 import com.acme.model.ytsearch.VideoSearchResult;
@@ -50,6 +51,19 @@ public class GetYouTubeVideoSnippets {
 
     public VideoSearchResult searchVideos(String searchTerm, String pageToken,
                                           Instant publishedAfter, Instant publishedBefore) {
+        try {
+            return searchVideosOrThrow(searchTerm, pageToken, publishedAfter, publishedBefore);
+        } catch (YouTubeSearchFailedException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Same as {@link #searchVideos(String, String, Instant, Instant)}, but reports I/O failures as
+     * {@link YouTubeSearchFailedException} instead of returning null.
+     */
+    public VideoSearchResult searchVideosOrThrow(String searchTerm, String pageToken,
+                                                 Instant publishedAfter, Instant publishedBefore) {
         String searchUri = buildSearchUri(searchTerm, pageToken,
                 ISO_FORMATTER.format(publishedAfter),
                 publishedBefore != null ? ISO_FORMATTER.format(publishedBefore) : null);
@@ -81,7 +95,7 @@ public class GetYouTubeVideoSnippets {
 
         } catch (IOException | URISyntaxException e) {
             logger.error("Error searching YouTube videos for term: {}", searchTerm, e);
-            return null;
+            throw new YouTubeSearchFailedException(e);
         }
     }
 
