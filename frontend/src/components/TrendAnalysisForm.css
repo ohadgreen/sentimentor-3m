@@ -55,6 +55,18 @@
 
 .trend-form__row .trend-form__field {
   flex: 1;
+  min-width: 0;
+  justify-content: flex-end;
+}
+
+.trend-form__row .trend-form__label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trend-form__row .trend-form__input--number {
+  padding: 10px 10px;
 }
 
 .trend-form__error {

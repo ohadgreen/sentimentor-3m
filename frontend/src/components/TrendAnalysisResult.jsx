@@ -274,9 +274,9 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
                 <thead>
                   <tr>
                     <th>Date</th>
-                    <th>Total</th>
-                    <th>Positive %</th>
-                    <th>Negative %</th>
+                    <th>Comments</th>
+                    <th>Positive</th>
+                    <th>Negative</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -296,6 +296,21 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
                     );
                   })}
                 </tbody>
+                {(() => {
+                  const sum = (key) => job.dailyResults.reduce((acc, d) => acc + (d[key] || 0), 0);
+                  const total = sum("totalCommentsAnalyzed");
+                  const pct = (n) => (total > 0 ? Math.round((n / total) * 100) : 0);
+                  return (
+                    <tfoot>
+                      <tr>
+                        <td>Total</td>
+                        <td>{total.toLocaleString()}</td>
+                        <td className="trend-result__td--positive">{pct(sum("positiveComments"))}%</td>
+                        <td className="trend-result__td--negative">{pct(sum("negativeComments"))}%</td>
+                      </tr>
+                    </tfoot>
+                  );
+                })()}
               </table>
             </div>
           )}
@@ -331,7 +346,7 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
       {job?.dailyResults?.some((d) => d.firstVideo) && (
         <div className="trend-result__video-section">
           <span className="trend-result__video-section-label">Videos by day</span>
-          <div className="trend-result__video-scroll">
+          <div className="trend-result__video-grid">
             {job.dailyResults
               .filter((d) => d.firstVideo)
               .map((d) => {
