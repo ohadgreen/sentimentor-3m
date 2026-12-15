@@ -121,8 +121,8 @@ const TrendAnalysisForm = ({ onJobStarted }) => {
         </div>
 
         <div className="trend-form__field">
-          <label className="trend-form__label" htmlFor="tf-commentsPerVideo">
-            Comments / Video
+          <label className="trend-form__label" htmlFor="tf-commentsPerVideo" title="Comments per video">
+            Comm. / Video
           </label>
           <input
             id="tf-commentsPerVideo"
