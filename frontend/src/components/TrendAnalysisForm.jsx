@@ -8,6 +8,7 @@ const DEFAULT_FORM = {
   searchQuery: "",
   sentimentObject: "",
   daysBack: 7,
+  daysForward: 0,
   commentsPerVideo: 100,
   videosPerDay: 1,
 };
@@ -45,7 +46,14 @@ const TrendAnalysisForm = ({ onJobStarted }) => {
     }
   };
 
-  const isValid = form.searchQuery.trim() !== "" && form.sentimentObject.trim() !== "";
+  const MAX_DAYS = 30;
+  const inRange = (n) => Number.isInteger(n) && n >= 0 && n <= MAX_DAYS;
+  const isValid =
+    form.searchQuery.trim() !== "" &&
+    form.sentimentObject.trim() !== "" &&
+    inRange(form.daysBack) &&
+    inRange(form.daysForward) &&
+    form.daysBack + form.daysForward >= 1;
 
   return (
     <form className="trend-form" onSubmit={handleSubmit}>
@@ -89,9 +97,25 @@ const TrendAnalysisForm = ({ onJobStarted }) => {
             className="trend-form__input trend-form__input--number"
             type="number"
             name="daysBack"
-            min={1}
+            min={0}
             max={30}
             value={form.daysBack}
+            onChange={handleChange}
+          />
+        </div>
+
+        <div className="trend-form__field">
+          <label className="trend-form__label" htmlFor="tf-daysForward">
+            Days Forward
+          </label>
+          <input
+            id="tf-daysForward"
+            className="trend-form__input trend-form__input--number"
+            type="number"
+            name="daysForward"
+            min={0}
+            max={30}
+            value={form.daysForward}
             onChange={handleChange}
           />
         </div>

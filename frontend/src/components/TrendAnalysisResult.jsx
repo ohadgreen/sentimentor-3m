@@ -12,6 +12,7 @@ import {
 import { Line } from "react-chartjs-2";
 import "./TrendAnalysisResult.css";
 import { apiFetch } from "../utils/api";
+import { buildTrendSeries, monitoringStatusText, pollDelayMs } from "../utils/trendSeries";
 
 ChartJS.register(
   CategoryScale,
@@ -24,11 +25,13 @@ ChartJS.register(
 );
 
 const API_BASE = "/api/trend";
-const POLL_INTERVAL_MS = 10000;
+const DEFAULT_EXTEND_DAYS = 7;
+const MAX_EXTEND_DAYS = 30;
 
 const STATUS_LABELS = {
   PENDING: "Pending",
-  RUNNING: "Running",
+  IN_PROGRESS: "Running",
+  MONITORING: "Monitoring",
   COMPLETED: "Completed",
   FAILED: "Failed",
 };
@@ -42,44 +45,87 @@ const formatCount = (val) => {
 const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
   const [job, setJob] = useState(null);
   const [error, setError] = useState(null);
-  const intervalRef = useRef(null);
+  const [extendDays, setExtendDays] = useState(DEFAULT_EXTEND_DAYS);
+  const [extending, setExtending] = useState(false);
+  const [extendError, setExtendError] = useState(null);
+  const timerRef = useRef(null);
+  const activeRef = useRef(true);
+
+  // Polls at a rate that depends on the job status (fast while running, slow while monitoring).
+  const scheduleNext = (status) => {
+    clearTimeout(timerRef.current);
+    const delay = pollDelayMs(status);
+    if (activeRef.current && delay !== null) {
+      timerRef.current = setTimeout(fetchJob, delay);
+    }
+  };
 
   const fetchJob = async () => {
     try {
       const res = await apiFetch(`${API_BASE}/${jobId}`);
       if (!res.ok) throw new Error("Failed to fetch job status");
       const data = await res.json();
+      if (!activeRef.current) return;
       setJob(data);
-      if (data.jobStatus === "COMPLETED" || data.jobStatus === "FAILED") {
-        clearInterval(intervalRef.current);
-      }
+      scheduleNext(data.jobStatus);
     } catch (err) {
-      setError(err.message);
-      clearInterval(intervalRef.current);
+      if (activeRef.current) setError(err.message);
     }
   };
 
   useEffect(() => {
+    activeRef.current = true;
     fetchJob();
-    intervalRef.current = setInterval(fetchJob, POLL_INTERVAL_MS);
-    return () => clearInterval(intervalRef.current);
+    return () => {
+      activeRef.current = false;
+      clearTimeout(timerRef.current);
+    };
   }, [jobId]); // eslint-disable-line
 
-  const isTerminal = job && (job.jobStatus === "COMPLETED" || job.jobStatus === "FAILED");
+  const handleExtend = async () => {
+    setExtendError(null);
+    setExtending(true);
+    try {
+      const res = await apiFetch(`${API_BASE}/${jobId}/extend`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days: extendDays }),
+      });
+      if (res.status === 409) throw new Error("This analysis can't be extended right now.");
+      if (!res.ok) throw new Error("Failed to extend analysis.");
+      const data = await res.json();
+      if (!activeRef.current) return;
+      setJob(data);
+      scheduleNext(data.jobStatus);
+    } catch (err) {
+      if (activeRef.current) setExtendError(err.message);
+    } finally {
+      if (activeRef.current) setExtending(false);
+    }
+  };
+
+  const isRunning = job && (job.jobStatus === "PENDING" || job.jobStatus === "IN_PROGRESS");
+  const canExtend = job && (job.jobStatus === "COMPLETED" || job.jobStatus === "MONITORING");
+  const showTable =
+    (job?.jobStatus === "COMPLETED" || job?.jobStatus === "MONITORING") && job.dailyResults?.length > 0;
+  const statusText = monitoringStatusText(job);
+  const extendDaysValid = Number.isInteger(extendDays) && extendDays >= 1 && extendDays <= MAX_EXTEND_DAYS;
   const progressPct =
     job && job.totalDays > 0
       ? Math.round((job.daysCompleted / job.totalDays) * 100)
       : 0;
 
+  const series = job ? buildTrendSeries(job) : null;
+
   const chartData = (() => {
-    if (!job || !job.dailyResults || job.dailyResults.length === 0) return null;
-    const labels = job.dailyResults.map((d) => d.date);
+    if (!series || series.labels.length === 0) return null;
     return {
-      labels,
+      labels: series.labels,
       datasets: [
         {
           label: "Positive",
-          data: job.dailyResults.map((d) => d.positiveComments),
+          data: series.positive,
+          spanGaps: false,
           borderColor: "#4caf50",
           backgroundColor: "rgba(76, 175, 80, 0.12)",
           tension: 0.3,
@@ -88,7 +134,8 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
         },
         {
           label: "Negative",
-          data: job.dailyResults.map((d) => d.negativeComments),
+          data: series.negative,
+          spanGaps: false,
           borderColor: "#f44336",
           backgroundColor: "rgba(244, 67, 54, 0.12)",
           tension: 0.3,
@@ -97,7 +144,8 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
         },
         {
           label: "Neutral",
-          data: job.dailyResults.map((d) => d.neutralComments),
+          data: series.neutral,
+          spanGaps: false,
           borderColor: "#9e9e9e",
           backgroundColor: "rgba(158, 158, 158, 0.1)",
           tension: 0.3,
@@ -127,8 +175,8 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
       tooltip: {
         callbacks: {
           afterLabel: (ctx) => {
-            const day = job.dailyResults[ctx.dataIndex];
-            return `Total analyzed: ${day.totalCommentsAnalyzed}`;
+            const total = series?.totals[ctx.dataIndex];
+            return total == null ? "" : `Total analyzed: ${total}`;
           },
         },
       },
@@ -168,7 +216,11 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
               <span className="trend-result__meta-sep">·</span>
               <span className="trend-result__meta-item">
                 <span className="trend-result__meta-label">Days:</span>{" "}
-                <strong>{job.daysBack}</strong>
+                <strong>
+                  {job.daysForward > 0
+                    ? `${job.daysBack} back + ${job.daysForward} forward`
+                    : job.daysBack}
+                </strong>
               </span>
             </>
           )}
@@ -184,7 +236,9 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
         <div className="trend-result__error">{error}</div>
       )}
 
-      {!error && job && !isTerminal && (
+      {statusText && <div className="trend-result__monitoring">{statusText}</div>}
+
+      {!error && isRunning && (
         <div className="trend-result__progress-wrap">
           <div className="trend-result__progress-bar">
             <div
@@ -209,12 +263,12 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
       )}
 
       {chartData && (
-        <div className={`trend-result__body${job?.jobStatus === "COMPLETED" && job.dailyResults?.length > 0 ? " trend-result__body--with-table" : ""}`}>
+        <div className={`trend-result__body${showTable ? " trend-result__body--with-table" : ""}`}>
           <div className="trend-result__chart-wrap">
             <Line data={chartData} options={chartOptions} />
           </div>
 
-          {job?.jobStatus === "COMPLETED" && job.dailyResults?.length > 0 && (
+          {showTable && (
             <div className="trend-result__table-wrap">
               <table className="trend-result__table">
                 <thead>
@@ -245,6 +299,32 @@ const TrendAnalysisResult = ({ jobId, initialParams, onBack }) => {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {canExtend && (
+        <div className="trend-result__extend">
+          <label className="trend-result__extend-label" htmlFor="tr-extendDays">
+            Keep analyzing for
+          </label>
+          <input
+            id="tr-extendDays"
+            className="trend-result__extend-input"
+            type="number"
+            min={1}
+            max={MAX_EXTEND_DAYS}
+            value={extendDays}
+            onChange={(e) => setExtendDays(Number(e.target.value))}
+          />
+          <span className="trend-result__extend-label">more days</span>
+          <button
+            className="trend-result__extend-btn"
+            onClick={handleExtend}
+            disabled={extending || !extendDaysValid}
+          >
+            {extending ? "Extending…" : "Continue forward"}
+          </button>
+          {extendError && <span className="trend-result__extend-error">{extendError}</span>}
         </div>
       )}
 

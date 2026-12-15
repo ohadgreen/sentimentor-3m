@@ -74,6 +74,18 @@
   border: 1px solid #bbdefb;
 }
 
+.trend-result__badge--in_progress {
+  background: #e3f2fd;
+  color: #1976d2;
+  border: 1px solid #bbdefb;
+}
+
+.trend-result__badge--monitoring {
+  background: #f3e5f5;
+  color: #7b1fa2;
+  border: 1px solid #e1bee7;
+}
+
 .trend-result__badge--completed {
   background: #e8f5e9;
   color: #388e3c;
@@ -290,4 +302,55 @@
   gap: 8px;
   font-size: 10px;
   color: #777;
+}
+
+.trend-result__monitoring {
+  font-size: 13px;
+  color: #7b1fa2;
+  background: #faf5fb;
+  border: 1px solid #e1bee7;
+  border-radius: 4px;
+  padding: 8px 14px;
+}
+
+.trend-result__extend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #555;
+}
+
+.trend-result__extend-input {
+  width: 64px;
+  padding: 6px 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.trend-result__extend-btn {
+  background: #7b1fa2;
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.trend-result__extend-btn:hover:not(:disabled) {
+  background: #6a1b9a;
+}
+
+.trend-result__extend-btn:disabled {
+  background: #c9a8d6;
+  cursor: not-allowed;
+}
+
+.trend-result__extend-error {
+  color: #c62828;
 }
