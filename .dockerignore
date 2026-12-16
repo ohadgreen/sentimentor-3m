@@ -1,0 +1,21 @@
+# Keep the build context small and free of local secrets / build output
+.git
+.idea
+.claude
+.superpowers
+.vscode
+docs
+**/*.iml
+
+**/target
+frontend/node
+frontend/node_modules
+frontend/build
+frontend/dist
+frontend/docs
+
+# Secrets: never bake local env files into images
+.env
+.env.*
+**/.env
+**/.env.*
