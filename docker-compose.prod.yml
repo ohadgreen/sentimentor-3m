@@ -1,0 +1,154 @@
+# Production stack for a single small VM (e.g. Hetzner, 2 vCPU / 4 GB).
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Values come from .env next to this file (copy .env.example).
+# Only Caddy publishes ports to the internet; everything else stays on the internal network.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - handler
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  handler:
+    build:
+      context: .
+      dockerfile: myAppHandler/Dockerfile
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in .env}
+    image: sentimentor-handler
+    restart: unless-stopped
+    environment:
+      # "db" activates the MongoDB persistence beans (the "memory" profile is for tests)
+      SPRING_PROFILES_ACTIVE: db
+      MONGODB_URI: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongodb:27017/sentimentdb?authSource=admin
+      ACTIVEMQ_BROKER_URL: tcp://activemq:61616
+      ACTIVEMQ_USER: ${ACTIVEMQ_USER}
+      ACTIVEMQ_PASSWORD: ${ACTIVEMQ_PASSWORD}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY}
+      JWT_SECRET: ${JWT_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      CORS_ENABLED: "true"
+      CORS_ALLOWED_ORIGIN: https://${DOMAIN}
+      SWAGGER_ENABLED: "false"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      activemq:
+        condition: service_started
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+
+  aiworker:
+    build:
+      context: .
+      dockerfile: aiWorker/Dockerfile
+    image: sentimentor-aiworker
+    restart: unless-stopped
+    environment:
+      ACTIVEMQ_BROKER_URL: tcp://activemq:61616
+      ACTIVEMQ_USER: ${ACTIVEMQ_USER}
+      ACTIVEMQ_PASSWORD: ${ACTIVEMQ_PASSWORD}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-5-nano}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      activemq:
+        condition: service_started
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  mongodb:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:?set MONGO_USER in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?set MONGO_PASSWORD in .env}
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+
+  activemq:
+    image: apache/activemq-classic:6.2.0
+    restart: unless-stopped
+    environment:
+      ACTIVEMQ_CONNECTION_USER: ${ACTIVEMQ_USER:?set ACTIVEMQ_USER in .env}
+      ACTIVEMQ_CONNECTION_PASSWORD: ${ACTIVEMQ_PASSWORD:?set ACTIVEMQ_PASSWORD in .env}
+      # The 6.2.0 image only renames the console user, not its "admins" group entry,
+      # so any name other than "admin" gets HTTP 403. Keep "admin", change the password.
+      ACTIVEMQ_WEB_USER: admin
+      ACTIVEMQ_WEB_PASSWORD: ${ACTIVEMQ_PASSWORD}
+      # The image bakes ACTIVEMQ_OPTS (with -Xmx1G) into its env, which overrides
+      # ACTIVEMQ_OPTS_MEMORY, so the heap has to be set here. Other flags copied from the image.
+      ACTIVEMQ_OPTS: >-
+        -Xms64M -Xmx256M
+        -Djava.util.logging.config.file=logging.properties
+        -Djava.security.auth.login.config=/opt/apache-activemq/conf/login.config
+        -Djetty.host=0.0.0.0
+    ports:
+      # Web console reachable only from the server itself (use an SSH tunnel)
+      - "127.0.0.1:8161:8161"
+    volumes:
+      - activemq_data:/opt/apache-activemq/data
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+volumes:
+  caddy_data:
+  caddy_config:
+  mongo_data:
+  activemq_data:
