@@ -23,9 +23,16 @@ jobs:
           java-version: "21"
           cache: maven
 
-      # Also builds the frontend (frontend-maven-plugin), so a broken Vite build fails here too
+      # Also builds the frontend (frontend-maven-plugin), so a broken Vite build fails here too.
+      # Maven Central rate-limits GitHub's shared runner IPs (HTTP 429), mostly on runs without a
+      # warm cache: retry 429/503 up to 10 times, backing off from 10 s up to 60 s.
       - name: Backend tests
-        run: mvn -B test
+        run: >-
+          mvn -B -ntp test
+          -Daether.connector.http.retryHandler.count=10
+          -Daether.connector.http.retryHandler.interval=10000
+          -Daether.connector.http.retryHandler.intervalMax=60000
+          -Daether.connector.http.retryHandler.serviceUnavailable=429,503
 
       - uses: actions/setup-node@v4
         with:
