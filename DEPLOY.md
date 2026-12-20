@@ -88,14 +88,87 @@ Tip: `export COMPOSE_FILE=docker-compose.prod.yml` (e.g. in `~/.bashrc`) lets yo
 
 ## Redeploy after code changes
 
+Once continuous deployment (below) is set up, merging to `main` deploys automatically.
+To deploy by hand, on the server:
+
 ```bash
-cd /opt/sentimentor
-git pull
-docker compose -f docker-compose.prod.yml up -d --build handler aiworker
+bash /opt/sentimentor/deploy/deploy.sh
 ```
 
-`GOOGLE_CLIENT_ID` is compiled into the frontend bundle, so after changing it rebuild `handler`.
+It updates the checkout to `origin/main`, rebuilds and restarts what changed, waits for
+`handler` and `aiworker` to report healthy, and prunes old images. If the build fails, the
+running containers are left as they were.
+
+`GOOGLE_CLIENT_ID` is compiled into the frontend bundle, so after changing it in `.env` rerun the
+deploy (or `docker compose -f docker-compose.prod.yml up -d --build handler`).
 Changing `DOMAIN` needs `up -d caddy handler` (Caddy fetches a new certificate).
+
+## Continuous deployment (GitHub Actions)
+
+`.github/workflows/deploy.yml` runs on every pull request to `main` and every push to `main`:
+
+1. **test**: `mvn -B test` (which also builds the frontend) and the frontend's `npm test`.
+2. **deploy** (pushes to `main` and manual runs only): connects to the server over SSH and runs
+   `deploy/deploy.sh`. A failed test skips the deploy.
+
+The deploy job is skipped until the repository variable `DEPLOY_ENABLED` is `true`, so the
+workflow is harmless before the setup below is done.
+
+### One-time setup
+
+**1. On the server**, make sure the checkout is on `main` and has `deploy/deploy.sh`:
+
+```bash
+cd /opt/sentimentor
+git fetch origin && git checkout -f -B main origin/main
+```
+
+**2. Create a deploy key that can only run the deploy script:**
+
+```bash
+ssh-keygen -t ed25519 -N "" -C github-deploy -f /root/.ssh/github_deploy
+echo "command=\"bash /opt/sentimentor/deploy/deploy.sh\",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty $(cat /root/.ssh/github_deploy.pub)" >> /root/.ssh/authorized_keys
+```
+
+Whatever command a client sends with this key, the server runs the deploy script and nothing
+else, so the key cannot open a shell.
+
+**3. Print the values for the GitHub secrets:**
+
+```bash
+cat /root/.ssh/github_deploy                                              # -> DEPLOY_SSH_KEY
+echo "<server-ipv4> $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" # -> DEPLOY_KNOWN_HOSTS
+```
+
+Replace `<server-ipv4>` with the server's IPv4 address before running the second line.
+
+**4. In GitHub** (repository > Settings > Secrets and variables > Actions):
+
+| Kind | Name | Value |
+|---|---|---|
+| Secret | `DEPLOY_SSH_KEY` | the whole private key from step 3, including the `BEGIN`/`END` lines |
+| Secret | `DEPLOY_HOST` | the server's IPv4 address (same one used in `DEPLOY_KNOWN_HOSTS`) |
+| Secret | `DEPLOY_KNOWN_HOSTS` | the `known_hosts` line from step 3 |
+| Variable | `DEPLOY_ENABLED` | `true` |
+
+**5. Remove the private key from the server** (GitHub has the only copy now; the public key
+stays in `authorized_keys`):
+
+```bash
+rm /root/.ssh/github_deploy /root/.ssh/github_deploy.pub
+```
+
+**6. Test it:** GitHub > Actions > *Test and deploy* > *Run workflow* on `main`. The deploy
+step's log shows the script's output.
+
+### Revoking or rotating the key
+
+Delete the `github-deploy` line from `/root/.ssh/authorized_keys`. To rotate, repeat steps 2–5.
+
+### Rolling back
+
+Revert the bad commit on GitHub (or `git revert` locally and push); the revert deploys like any
+other change.
 
 ## Logs and resources
 
